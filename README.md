@@ -1,0 +1,160 @@
+# studymate
+
+Monorepo for StudyMate – an AI-powered learning platform with RAG (Retrieval-Augmented Generation), PDF processing, and an OpenAI-compatible chat API.
+
+- `studymate-frontend/` – React + Vite + Tailwind CSS frontend
+- `studymate-backend/` – Node.js/Express backend with MongoDB + GridFS
+- `python-services/` – Microservices for PDF processing and embeddings (ports 5001, 5002)
+- `unified-ai-server.py` – Unified AI gateway for chat + RAG (port 5000)
+
+## Overview
+
+StudyMate provides an AI chat assistant that can use your uploaded PDFs as context. It follows a RAG pipeline:
+
+1) User query → 2) Retrieve relevant document chunks → 3) Inject context → 4) LLM response
+
+The system integrates provider failover: it tries a preferred model provider first (DeepSeek if `USE_DEEPSEEK=true`), and falls back to Hugging Face’s Inference API (e.g., Zephyr models) if needed.
+
+## Architecture
+
+- Frontend: React + Vite + Tailwind CSS
+  - Chat UI, document upload/listing, study tools
+  - State: `zustand`; UI/Animations: `framer-motion`, `lucide-react`
+
+- Backend: Node.js/Express + MongoDB
+  - REST API, JWT auth (access + refresh), rate limiting, GridFS file storage
+  - OpenAI-compatible chat endpoint proxied via the Unified AI Server
+  - Key models: `studymate-backend/models/Document.js`, `studymate-backend/models/DocumentChunk.js`
+
+- AI/ML (Python microservices + Unified AI Server)
+  - `unified-ai-server.py` (port 5000): single entry point for chat + RAG + provider failover
+  - `python-services/pdf-processor/main.py` (port 5001): PDF → pages → text chunks
+  - `python-services/embedding-service/main.py` (port 5002): sentence-transformers embeddings + FAISS vector search
+
+## Key Features
+
+- AI Chat with RAG
+  - OpenAI-compatible endpoint: `POST /v1/chat/completions`
+  - Retrieves top-matching chunks from uploaded PDFs and injects them into prompts
+  - Provider failover with detailed logging and robust error handling
+
+- Document Management
+  - `POST /api/upload` to upload PDFs
+  - Automatic chunking, embedding, and FAISS indexing
+  - `GET /api/documents` to list uploaded documents
+
+- Study Toolkit (extensible)
+  - Flashcards, analytics, mind maps, study buddy, scheduler, virtual classroom, gamification, wellness monitor, AR mode
+
+## Deep Learning / RAG Components
+
+- LLMs
+  - Primary: DeepSeek (optional) when `USE_DEEPSEEK=true` and `DEEPSEEK_API_KEY` is set
+  - Secondary: Hugging Face Inference API with Zephyr models (default `CHAT_MODEL=HuggingFaceH4/zephyr-7b-beta`)
+  - Zephyr chat template (prompt must end with `<|assistant|>`):
+    - `<|system|>{system_message}</s>`
+    - `<|user|>{user_message}</s>`
+    - `<|assistant|>`
+
+- Embeddings + Vector Search
+  - sentence-transformers via the Embedding Service (Hugging Face)
+  - FAISS in-memory index (TODO: add persistence to survive restarts)
+
+## Services and Ports
+
+- Unified AI Server: `unified-ai-server.py` → http://localhost:5000
+- PDF Processor: `python-services/pdf-processor/main.py` → http://localhost:5001
+- Embedding Service: `python-services/embedding-service/main.py` → http://localhost:5002
+- Backend (Express): typically http://localhost:3000 or configured port
+- Frontend (Vite): typically http://localhost:5173
+
+## API Endpoints (selected)
+
+- Chat (OpenAI-compatible)
+  - `POST /v1/chat/completions`
+  - Request: `{ "messages": [{ "role": "user", "content": "..." }], "stream": false }`
+
+- Documents
+  - `POST /api/upload` – upload a PDF
+  - `GET /api/documents` – list uploaded documents
+  - `GET /api/conversations` – list chat conversations
+
+## Environment Variables
+
+Backend and AI services read environment variables (see `studymate-backend/.env.example`). Key values include:
+
+- `USE_DEEPSEEK` – enable DeepSeek as primary provider
+- `DEEPSEEK_API_KEY` – DeepSeek API key
+- `HUGGINGFACE_API_KEY` – Hugging Face API key
+- `CHAT_MODEL` – e.g., `HuggingFaceH4/zephyr-7b-beta`
+- `HF_MAX_TOKENS`, `HF_TEMPERATURE`, `HF_TOP_P`, `HF_TIMEOUT`
+- Standard backend config: MongoDB connection, JWT secrets, rate limiting
+
+## Local Development (Windows)
+
+Prereqs: Node.js LTS, Python 3.10+, MongoDB running locally, Git.
+
+1) Install frontend
+   - `cd studymate-frontend`
+   - `npm install`
+   - `npm run dev`
+
+2) Configure backend
+   - Copy `studymate-backend/.env.example` → `.env` and set required keys
+   - Install dependencies and start server
+     - `cd studymate-backend`
+     - `npm install`
+     - `npm run dev` (or `node server.js` if applicable)
+
+3) Start Python services
+   - PDF Processor (port 5001): `python python-services/pdf-processor/main.py`
+   - Embedding Service (port 5002): `python python-services/embedding-service/main.py`
+
+4) Start Unified AI Server (port 5000)
+   - `python unified-ai-server.py`
+
+With all services running, open the frontend and test chat + PDF upload. The chat flow should retrieve relevant chunks and produce contextual answers.
+
+## Error Handling & Logging
+
+- Provider failover: try preferred model, then fallback; return clear error if both fail
+- Standardized error responses for client; detailed logs server-side
+- Log levels: `info` for key events, `error` for API failures, `debug` for detailed traces
+
+## Security
+
+- JWT auth with refresh tokens
+- API keys via environment variables
+- Rate limiting middleware
+- GridFS for secure file storage
+- Input validation and safe error messaging
+
+## Known TODOs
+
+- Persist FAISS index to disk (load/save) to retain embeddings across restarts
+- Expand test coverage (unit + E2E for upload, embedding, search, chat)
+- Deployment guides (Docker/Netlify/Vercel) and CI/CD
+
+## Key Files & Directories
+
+- Backend models: `studymate-backend/models/Document.js`, `studymate-backend/models/DocumentChunk.js`
+- AI gateway: `unified-ai-server.py`
+- PDF service: `python-services/pdf-processor/main.py`
+- Embedding service: `python-services/embedding-service/main.py`
+- Frontend chat UI: `studymate-frontend/src/components/ChatInterface.jsx`
+- Nginx config (if used): `studymate-backend/nginx/nginx.conf`
+
+## Troubleshooting
+
+- If chat returns generic errors:
+  - Verify `HUGGINGFACE_API_KEY` and `CHAT_MODEL` values
+  - Check that all three services (5000, 5001, 5002) are running
+  - Review logs for API timeouts or unexpected response formats
+
+- If no context is retrieved:
+  - Ensure PDFs were processed and embedded (embedding service logs)
+  - Confirm FAISS index has entries; re-upload a small PDF to test
+
+---
+
+Copyright (c) StudyMate
